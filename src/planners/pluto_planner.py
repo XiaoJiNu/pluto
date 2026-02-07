@@ -45,6 +45,8 @@ class PlutoPlanner(AbstractPlanner):
         scenario: AbstractScenario = None,
         planner_ckpt: str = None,
         render: bool = False,
+        render_step_interval: int = 1,
+        render_max_frames: int = 0,
         use_gpu=True,
         save_dir=None,
         candidate_subsample_ratio: int = 0.5,
@@ -60,6 +62,8 @@ class PlutoPlanner(AbstractPlanner):
         :param model: Model to use for inference.
         """
         self._render = render
+        self._render_step_interval = max(int(render_step_interval), 1)
+        self._render_max_frames = max(int(render_max_frames), 0)
         self._imgs = []
         self._scenario = scenario
         if use_gpu:
@@ -121,7 +125,9 @@ class PlutoPlanner(AbstractPlanner):
         torch.set_grad_enabled(False)
 
         if self._planner_ckpt is not None:
-            self._planner.load_state_dict(load_checkpoint(self._planner_ckpt))
+            self._planner.load_state_dict(
+                load_checkpoint(self._planner_ckpt), strict=False
+            )
 
         self._planner.eval()
         self._planner = self._planner.to(self.device)
@@ -219,6 +225,11 @@ class PlutoPlanner(AbstractPlanner):
             ),
         )
 
+        if np.any(np.isnan(rule_based_scores)):
+            rule_based_scores = np.nan_to_num(rule_based_scores, nan=0.0)
+        if len(rule_based_scores) != len(candidate_trajectories):
+            rule_based_scores = np.zeros(len(candidate_trajectories), dtype=np.float64)
+
         final_scores = (
             rule_based_scores + self._learning_based_score_weight * learning_based_score
         )
@@ -245,22 +256,30 @@ class PlutoPlanner(AbstractPlanner):
             )
 
         if self._render:
-            self._imgs.append(
-                self._scene_render.render_from_simulation(
-                    current_input=current_input,
-                    initialization=self._initialization,
-                    route_roadblock_ids=self._scenario_manager.get_route_roadblock_ids(),
-                    scenario=self._scenario,
-                    iteration=current_input.iteration.index,
-                    planning_trajectory=self._global_to_local(trajectory, ego_state),
-                    candidate_trajectories=self._global_to_local(
-                        candidate_trajectories[rule_based_scores > 0], ego_state
-                    ),
-                    candidate_index=best_candidate_idx,
-                    predictions=predictions,
-                    return_img=True,
-                )
+            can_render_this_step = (
+                current_input.iteration.index % self._render_step_interval == 0
             )
+            within_render_frame_limit = (
+                self._render_max_frames == 0
+                or len(self._imgs) < self._render_max_frames
+            )
+            if can_render_this_step and within_render_frame_limit:
+                self._imgs.append(
+                    self._scene_render.render_from_simulation(
+                        current_input=current_input,
+                        initialization=self._initialization,
+                        route_roadblock_ids=self._scenario_manager.get_route_roadblock_ids(),
+                        scenario=self._scenario,
+                        iteration=current_input.iteration.index,
+                        planning_trajectory=self._global_to_local(trajectory, ego_state),
+                        candidate_trajectories=self._global_to_local(
+                            candidate_trajectories[rule_based_scores > 0], ego_state
+                        ),
+                        candidate_index=best_candidate_idx,
+                        predictions=predictions,
+                        return_img=True,
+                    )
+                )
 
         return trajectory
 
@@ -435,13 +454,10 @@ class PlutoPlanner(AbstractPlanner):
 
         if self._render:
             import imageio
-
-            imageio.mimsave(
-                self.video_dir
-                / f"{self._scenario.log_name}_{self._scenario.token}.mp4",
-                self._imgs,
-                fps=10,
-            )
-            print("\n video saved to ", self.video_dir / "video.mp4\n")
+            if len(self._imgs) > 0:
+                video_path = self.video_dir / f"{self._scenario.log_name}_{self._scenario.token}.mp4"
+                video_fps = max(1, int(round(10 / self._render_step_interval)))
+                imageio.mimsave(video_path, self._imgs, fps=video_fps)
+                print("\n video saved to ", video_path, "\n")
 
         return report

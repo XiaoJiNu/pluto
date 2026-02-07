@@ -225,16 +225,20 @@ class PlutoFeature(AbstractModelFeature):
             )
             data["reference_line"]["orientation"] -= center_angle
 
+        hist_len = data["agent"]["position"].shape[1]
+        hist_anchor_idx = max(min(hist_steps, hist_len), 1) - 1
+        target_start_idx = hist_anchor_idx + 1
+
         target_position = (
-            data["agent"]["position"][:, hist_steps:]
-            - data["agent"]["position"][:, hist_steps - 1][:, None]
+            data["agent"]["position"][:, target_start_idx:]
+            - data["agent"]["position"][:, hist_anchor_idx][:, None]
         )
         target_heading = (
-            data["agent"]["heading"][:, hist_steps:]
-            - data["agent"]["heading"][:, hist_steps - 1][:, None]
+            data["agent"]["heading"][:, target_start_idx:]
+            - data["agent"]["heading"][:, hist_anchor_idx][:, None]
         )
         target = np.concatenate([target_position, target_heading[..., None]], -1)
-        target[~data["agent"]["valid_mask"][:, hist_steps:]] = 0
+        target[~data["agent"]["valid_mask"][:, target_start_idx:]] = 0
         data["agent"]["target"] = target
 
         if first_time:

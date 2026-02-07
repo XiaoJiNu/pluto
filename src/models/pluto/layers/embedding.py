@@ -1,8 +1,15 @@
+import inspect
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from natten import NeighborhoodAttention1D
 from timm.models.layers import DropPath
+
+
+_NATTEN_SIGNATURE = inspect.signature(NeighborhoodAttention1D.__init__)
+_NATTEN_SUPPORTS_ATTN_DROP = "attn_drop" in _NATTEN_SIGNATURE.parameters
+_NATTEN_SUPPORTS_PROJ_DROP = "proj_drop" in _NATTEN_SIGNATURE.parameters
 
 
 class NATSequenceEncoder(nn.Module):
@@ -166,16 +173,18 @@ class NATLayer(nn.Module):
         self.mlp_ratio = mlp_ratio
 
         self.norm1 = norm_layer(dim)
-        self.attn = NeighborhoodAttention1D(
-            dim,
-            kernel_size=kernel_size,
-            dilation=dilation,
-            num_heads=num_heads,
-            qkv_bias=qkv_bias,
-            qk_scale=qk_scale,
-            attn_drop=attn_drop,
-            proj_drop=drop,
-        )
+        attn_kwargs = {
+            "kernel_size": kernel_size,
+            "dilation": dilation,
+            "num_heads": num_heads,
+            "qkv_bias": qkv_bias,
+            "qk_scale": qk_scale,
+        }
+        if _NATTEN_SUPPORTS_ATTN_DROP:
+            attn_kwargs["attn_drop"] = attn_drop
+        if _NATTEN_SUPPORTS_PROJ_DROP:
+            attn_kwargs["proj_drop"] = drop
+        self.attn = NeighborhoodAttention1D(dim, **attn_kwargs)
 
         self.drop_path = DropPath(drop_path) if drop_path > 0.0 else nn.Identity()
         self.norm2 = norm_layer(dim)

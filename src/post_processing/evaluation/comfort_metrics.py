@@ -30,6 +30,32 @@ max_abs_lon_jerk = 4.13  # [m/s^3]
 max_abs_yaw_rate = 0.95  # [rad/s]
 
 
+def _resolve_savgol_params(
+    n_time: int,
+    poly_order: int,
+    window_length: int,
+    deriv_order: int = 0,
+):
+    window = min(window_length, n_time)
+    if window <= 0:
+        return None
+
+    if window % 2 == 0:
+        window -= 1
+
+    if window <= deriv_order:
+        return None
+
+    poly = min(poly_order, window - 1)
+    if poly < deriv_order:
+        poly = deriv_order
+
+    if poly >= window:
+        return None
+
+    return window, poly
+
+
 def _extract_ego_acceleration(
     states: npt.NDArray[np.float64],
     acceleration_coordinate: str,
@@ -66,12 +92,20 @@ def _extract_ego_acceleration(
             f"Available options are: x, y or magnitude"
         )
 
-    acceleration = savgol_filter(
-        acceleration,
-        polyorder=poly_order,
-        window_length=min(window_length, n_time),
-        axis=-1,
+    params = _resolve_savgol_params(
+        n_time=n_time,
+        poly_order=poly_order,
+        window_length=window_length,
+        deriv_order=0,
     )
+    if params is not None:
+        window, poly = params
+        acceleration = savgol_filter(
+            acceleration,
+            polyorder=poly,
+            window_length=window,
+            axis=-1,
+        )
     acceleration = np.round(acceleration, decimals=decimals)
     return acceleration
 
@@ -135,6 +169,7 @@ def _extract_ego_yaw_rate(
         time_steps_s,
         deriv_order=deriv_order,
         poly_order=poly_order,
+        window_length=min(window_length, len(time_steps_s)),
     )  # convert to seconds
     ego_yaw_rate = np.round(ego_yaw_rate, decimals=decimals)
     return ego_yaw_rate
@@ -186,20 +221,29 @@ def _approximate_derivatives(
     :param axis: The axis of the array x along which the filter is to be applied. Default is -1.
     :return Derivatives.
     """
-    window_length = min(window_length, len(x))
-
-    if not (poly_order < window_length):
-        raise ValueError(f"{poly_order} < {window_length} does not hold!")
-
     dx = np.diff(x, axis=-1)
     if not (dx > 0).all():
         raise RuntimeError("dx is not monotonically increasing!")
 
+    params = _resolve_savgol_params(
+        n_time=len(x),
+        poly_order=poly_order,
+        window_length=window_length,
+        deriv_order=deriv_order,
+    )
+
     dx = dx.mean()
+    if params is None:
+        derivative = y.astype(np.float64)
+        for _ in range(deriv_order):
+            derivative = np.gradient(derivative, dx, axis=axis, edge_order=1)
+        return derivative.astype(np.float32)
+
+    window, poly = params
     derivative: npt.NDArray[np.float32] = savgol_filter(
         y,
-        polyorder=poly_order,
-        window_length=window_length,
+        polyorder=poly,
+        window_length=window,
         deriv=deriv_order,
         delta=dx,
         axis=axis,

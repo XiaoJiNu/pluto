@@ -236,6 +236,8 @@ class TrajectoryEvaluator:
         }
 
         for i in range(1, self._num_frames + 1):
+            if i >= len(self._world):
+                break
             ego_polygons = self._ego_polygons[:, i]
             intersect_indices = self._world[i].query(ego_polygons, "intersects")
 
@@ -322,12 +324,19 @@ class TrajectoryEvaluator:
         ego_polygon = shapely.creation.polygons(ego_vertices_n_steps)
 
         for t in range(1, self._num_frames + 1):
+            if t >= len(self._world):
+                break
             for i, step in enumerate(future_idx):
-                if t + step > self._num_frames:
+                collision_frame = t + step
+                if collision_frame > self._num_frames:
+                    break
+                if collision_frame >= len(self._world):
                     break
 
                 polygon_at_step = ego_polygon[:, t, i]
-                intersect_indices = self._world[t].query(polygon_at_step, "intersects")
+                intersect_indices = self._world[collision_frame].query(
+                    polygon_at_step, "intersects"
+                )
 
                 if len(intersect_indices) == 0:
                     continue
@@ -335,7 +344,7 @@ class TrajectoryEvaluator:
                 for rollout_idx, obj_idx in zip(
                     intersect_indices[0], intersect_indices[1]
                 ):
-                    token = self._world[i + step].tokens[obj_idx]
+                    token = self._world[collision_frame].tokens[obj_idx]
                     if (
                         token.startswith(self._world.red_light_prefix)
                         or (token in collided_tokens[rollout_idx])
@@ -345,17 +354,21 @@ class TrajectoryEvaluator:
 
                     ego_in_multiple_lanes_or_nondrivable_area = (
                         self._ego_footprints[
-                            rollout_idx, i, EgoAreaIndex.MULTIPLE_LANES
+                            rollout_idx,
+                            collision_frame,
+                            EgoAreaIndex.MULTIPLE_LANES,
                         ]
                         or self._ego_footprints[
-                            rollout_idx, i, EgoAreaIndex.NON_DRIVABLE_AREA
+                            rollout_idx,
+                            collision_frame,
+                            EgoAreaIndex.NON_DRIVABLE_AREA,
                         ]
                     )
 
-                    object_info = self._world.get_object_at_frame(token, i)
+                    object_info = self._world.get_object_at_frame(token, collision_frame)
 
                     collision_type = get_collision_type(
-                        state=self._ego_rollout[rollout_idx, i],
+                        state=self._ego_rollout[rollout_idx, collision_frame],
                         ego_polygon=polygon_at_step[rollout_idx],
                         object_info=object_info,
                     )

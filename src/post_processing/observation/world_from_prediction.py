@@ -40,7 +40,7 @@ class WorldFromPrediction:
         self._ego_state = None
 
     def __getitem__(self, idx: int) -> OccupancyMap:
-        assert 0 <= idx < len(self.occupancy_map), "index out of range"
+        idx = min(max(idx, 0), len(self.occupancy_map) - 1)
         return self.occupancy_map[idx]
 
     def __len__(self) -> int:
@@ -163,6 +163,7 @@ class WorldFromPrediction:
         return tokens, polygons
 
     def get_object_at_frame(self, token, frame_idx):
+        frame_idx = min(max(frame_idx, 0), len(self.occupancy_map) - 1)
         if token in self._static_object_tokens:
             return {
                 "is_agent": False,
@@ -171,9 +172,11 @@ class WorldFromPrediction:
                 "polygon": self.occupancy_map[frame_idx][token],
             }
         else:
+            pred_idx = min(max(frame_idx, 0), len(self._agents_info[token]["prediction"]) - 1)
+            vel_idx = min(max(frame_idx, 0), len(self._agents_info[token]["velocity"]) - 1)
             return {
                 "is_agent": True,
-                "pose": self._agents_info[token]["prediction"][frame_idx],
-                "velocity": self._agents_info[token]["velocity"][frame_idx],
+                "pose": self._agents_info[token]["prediction"][pred_idx],
+                "velocity": self._agents_info[token]["velocity"][vel_idx],
                 "polygon": self.occupancy_map[frame_idx][token],
             }

@@ -1,5 +1,6 @@
 import logging
 import os
+import pickle
 import pprint
 from pathlib import Path
 from shutil import rmtree
@@ -9,6 +10,7 @@ import hydra
 import pandas as pd
 import pytorch_lightning as pl
 from nuplan.common.utils.s3_utils import is_s3_path
+from nuplan.planning.nuboard.base.data_class import NuBoardFile
 from nuplan.planning.script.builders.simulation_builder import build_simulations
 from nuplan.planning.script.builders.simulation_callback_builder import (
     build_callbacks_worker,
@@ -25,6 +27,21 @@ from omegaconf import DictConfig, OmegaConf
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
+_ORIGINAL_SAVE_NUBOARD_FILE = NuBoardFile.save_nuboard_file
+
+
+def _save_nuboard_file_sync(self: NuBoardFile, filename: Path) -> None:
+    if str(filename).startswith("s3://"):
+        _ORIGINAL_SAVE_NUBOARD_FILE(self, filename)
+        return
+
+    with open(filename, "wb") as file:
+        pickle.dump(self.serialize(), file)
+
+
+NuBoardFile.save_nuboard_file = _save_nuboard_file_sync
+
 # If set, use the env. variable to overwrite the default dataset and experiment paths
 set_default_path()
 
@@ -38,6 +55,9 @@ def print_simulation_results(file=None):
     else:
         root = Path(os.getcwd()) / "aggregator_metric"
         result = list(root.glob("*.parquet"))
+        if len(result) == 0:
+            logger.warning("No aggregated metric parquet found under %s", root)
+            return
         result = max(result, key=lambda item: item.stat().st_ctime)
         df = pd.read_parquet(result)
     final_score = df[df["scenario"] == "final_score"]
